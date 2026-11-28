@@ -20,6 +20,59 @@ from typing import Any, Dict, List
 START_TIME = time.time()
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
+_PUBLIC_ROOT = PUBLIC_DIR.resolve()
+
+_TRUSTED_HOSTS = ("127.0.0.1", "localhost", "::1")
+_MAX_BODY_BYTES = 1_048_576  # 1 MiB cap on JSON request bodies.
+
+
+class _BadRequest(Exception):
+    """Malformed request (bad Content-Length or JSON body) → HTTP 400."""
+
+
+class _BodyTooLarge(Exception):
+    """Oversized request body → HTTP 413."""
+
+
+def _is_trusted_host(value) -> bool:
+    """True only for loopback Host headers (DNS-rebinding guard)."""
+    if not value:
+        return False
+    host = str(value).split("@")[-1].split(",")[0].strip()
+    if host.startswith("["):
+        hostname = host[1:].split("]")[0]
+    else:
+        try:
+            import ipaddress as _ip
+            if _ip.ip_address(host).is_loopback:
+                return True
+        except ValueError:
+            hostname = host.split(":")[0].strip().lower()
+    return hostname in _TRUSTED_HOSTS
+
+
+def _safe_rel(raw: str) -> str:
+    """URL path -> safe relative path; '' on traversal attempts."""
+    from urllib.parse import unquote
+    rel = unquote(str(raw or "")).replace("\\", "/").lstrip("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts) or ":" in (parts[0] if parts else ""):
+        return ""
+    return "/".join(parts)
+
+
+def _resolve_public(rel: str):
+    """Resolve a safe relative path inside PUBLIC_DIR; None when unsafe/missing."""
+    if not rel:
+        return None
+    target = (_PUBLIC_ROOT / rel).resolve()
+    try:
+        inside = target.is_relative_to(_PUBLIC_ROOT)
+    except AttributeError:
+        inside = str(target).startswith(str(_PUBLIC_ROOT))
+    if not inside or not target.is_file():
+        return None
+    return target
 
 PRESETS = {
     "open_sovereign": {
@@ -153,25 +206,111 @@ def parse_robots_txt(text: str) -> Dict[str, Any]:
     }
 
 class RobotsHandler(BaseHTTPRequestHandler):
-    def send_json(self, data: Any, status: int = 200) -> None:
+    server_version = "RobotsAuditor"
+    sys_version = ""
+
+    def _deny_non_loopback_host(self) -> bool:
+        """Reject DNS-rebinding style Host headers with 403. True when denied."""
+        if not _is_trusted_host(self.headers.get("Host", "")):
+            body = b'{"error": "Forbidden: non-loopback Host header"}'
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        return False
+
+    def _send_security_headers(self) -> None:
+        """Loopback-hardened security headers on every response.
+
+        No X-Frame-Options on purpose: it cannot express an allowlist and
+        SAMEORIGIN would break the first-party Studio embed on :3000. The
+        CSP frame-ancestors allowlist below is the enforced policy.
+        NOTE: script/style 'unsafe-inline' covers this page's own first-party
+        preset data + init scripts + presentational attributes (audited: no
+        eval, no remote code, no external fetches — all scripts same-origin).
+        Google Fonts allowlisted for the Plus Jakarta Sans / JetBrains Mono
+        webfonts.
+        """
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "img-src 'self' data: blob:; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+            "frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000 http://127.0.0.1:* http://localhost:*; "
+            "base-uri 'self'; "
+            "object-src 'none'"
+        )
+
+    def end_headers(self) -> None:
+        self._send_security_headers()
+        super().end_headers()
+
+    def _read_json_body(self):
+        """Read and parse JSON request body (1 MiB cap; errors raise)."""
+        raw_len = (self.headers.get("Content-Length", "0") or "0").split(",")[0].strip()
+        try:
+            content_len = int(raw_len) if raw_len else 0
+        except ValueError:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len < 0:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len > _MAX_BODY_BYTES:
+            raise _BodyTooLarge("Payload Too Large")
+        if content_len == 0:
+            return {}
+        raw = self.rfile.read(content_len)
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+        except Exception as e:
+            raise _BadRequest(f"Invalid JSON body: {e}")
+        return data if isinstance(data, dict) else {}
+
+    def send_json(self, data: Any, status: int = 200, extra_cors_origin: str | None = None) -> None:
+        from urllib.parse import urlparse as _urlparse
+        origin = self.headers.get("Origin", "")
+        try:
+            u = _urlparse(origin) if origin else None
+            trusted = u is not None and u.scheme in ("http", "https") and (u.hostname or "") in _TRUSTED_HOSTS
+        except Exception:
+            trusted = False
         raw = json.dumps(data, indent=2).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", origin if trusted else "http://127.0.0.1")
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         self.wfile.write(raw)
 
     def do_OPTIONS(self) -> None:
+        if self._deny_non_loopback_host():
+            return
+        origin = self.headers.get("Origin", "")
+        from urllib.parse import urlparse as _urlparse
+        try:
+            u = _urlparse(origin) if origin else None
+            trusted = u is not None and u.scheme in ("http", "https") and (u.hostname or "") in _TRUSTED_HOSTS
+        except Exception:
+            trusted = False
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", origin if trusted else "http://127.0.0.1")
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self._deny_non_loopback_host():
+            return
         url_path = self.path.split("?")[0]
 
         if url_path in ("/health", "/api/health"):
@@ -190,14 +329,13 @@ class RobotsHandler(BaseHTTPRequestHandler):
             self.send_json({"status": "ok", "presets": PRESETS})
             return
 
-        # Static serving from public/
-        clean_path = url_path.lstrip("/")
-        if not clean_path:
-            clean_path = "index.html"
-
-        file_path = (PUBLIC_DIR / clean_path).resolve()
-        if not str(file_path).startswith(str(PUBLIC_DIR)) or not file_path.is_file():
-            fallback = PUBLIC_DIR / "index.html"
+        # Static serving from public/ (traversal-safe: decoded, filtered, realpath-checked)
+        rel = _safe_rel(url_path)
+        if not rel:
+            rel = "index.html"
+        file_path = _resolve_public(rel)
+        if file_path is None:
+            fallback = _PUBLIC_ROOT / "index.html"
             if fallback.is_file():
                 file_path = fallback
             else:
@@ -218,14 +356,28 @@ class RobotsHandler(BaseHTTPRequestHandler):
             self.send_error(500, f"Internal Error: {e}")
 
     def do_POST(self) -> None:
+        if self._deny_non_loopback_host():
+            return
+        origin = self.headers.get("Origin", "")
+        if origin:
+            from urllib.parse import urlparse as _urlparse
+            try:
+                _u = _urlparse(origin)
+                _ok = _u.scheme in ("http", "https") and (_u.hostname or "") in _TRUSTED_HOSTS
+            except Exception:
+                _ok = False
+            if not _ok:
+                self.send_json({"status": "error", "message": "Forbidden: untrusted Origin header"}, status=403)
+                return
         url_path = self.path.split("?")[0]
 
         try:
-            length = int(self.headers.get("Content-Length", 0))
-            body_bytes = self.rfile.read(length)
-            body = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
-        except Exception as e:
-            self.send_json({"status": "error", "message": f"Malformed JSON: {e}"}, status=400)
+            body = self._read_json_body()
+        except _BodyTooLarge as e:
+            self.send_json({"status": "error", "message": str(e)}, status=413)
+            return
+        except _BadRequest as e:
+            self.send_json({"status": "error", "message": str(e)}, status=400)
             return
 
         if url_path in ("/api/parse", "/api/audit"):
