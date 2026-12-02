@@ -845,6 +845,7 @@
         <div class="card-toolbar">
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <button id="btnCopyRobots" class="btn-action" onclick="copyRobotsTxt()">✦ Copy File</button>
+            <button id="btnCopyAuditLink" class="btn-action" type="button" title="Copy shareable audit link">⧉ Copy Audit Link</button>
             <button class="btn-action" onclick="downloadRobotsTxt()">↓ Download .txt</button>
             <button id="btnAstDrift" class="btn-action" onclick="toggleAstDriftShield()">❖ Pro Drift Shield</button>
           </div>
@@ -928,6 +929,7 @@
     <span id="toast-message"></span>
   </div>
 
+  <script src="audit_share.js"></script>
   <script>
     // Presets
     const PRESETS = {
@@ -1428,10 +1430,51 @@ Sitemap: https://robots-txt-auditor.netlify.app/sitemap.xml`
       showToast('⚡ Solana Tip address copied: ' + addr, 'success');
     }
 
+    // Shareable audit links (?preset=&path=). Prefill only — pure client-side render.
+    function buildAuditLink() {
+      const q = (typeof AuditShare !== 'undefined') ? AuditShare.buildAuditLink({
+        preset: (document.getElementById('presetSelect') || {}).value,
+        path: (document.getElementById('targetPath') || {}).value
+      }) : '';
+      return window.location.origin + window.location.pathname + q;
+    }
+    function applyAuditViewFromURL() {
+      if (window.__auditViewConsumed || typeof AuditShare === 'undefined') return;
+      window.__auditViewConsumed = true;
+      const v = AuditShare.parseAuditLink(window.location.search || '');
+      if (!v) return;
+      if (v.preset) loadPreset(v.preset);
+      if (v.path) {
+        const tp = document.getElementById('targetPath');
+        if (tp) { tp.value = v.path; }
+      }
+      runSimulation();
+    }
+    function wireAuditShareButton() {
+      const btn = document.getElementById('btnCopyAuditLink');
+      if (!btn || btn.__wired) return;
+      btn.__wired = true;
+      btn.addEventListener('click', () => {
+        const link = buildAuditLink();
+        const done = () => {
+          const orig = btn.innerHTML;
+          btn.innerHTML = '✓ Link copied';
+          setTimeout(() => { btn.innerHTML = orig; }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopy(link, done));
+        } else {
+          fallbackCopy(link, done);
+        }
+      });
+    }
+
     // Launch on load
     window.addEventListener('DOMContentLoaded', () => {
       init();
       checkProLicense();
+      wireAuditShareButton();
+      try { applyAuditViewFromURL(); } catch (e) { /* audit links decorative; default preset already loaded */ }
     });
   </script>
   
