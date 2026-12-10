@@ -1,42 +1,25 @@
-# Robots.txt & AEO Auditor
+<h1 align="center">Robots.txt &amp; AEO Auditor</h1>
+
+<p align="center">Zero-dependency RFC 9309 robots.txt parser, AI crawler simulator, and local HTTP workstation.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-2.5.0-blue?style=flat-square" alt="version 2.5.0" />
+  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="license MIT" />
+  <img src="https://img.shields.io/badge/RFC-9309-lightgrey?style=flat-square" alt="RFC 9309" />
+  <img src="https://img.shields.io/badge/port-8086-orange?style=flat-square" alt="port 8086" />
+</p>
 
 ![Robots.txt Auditor Hero Banner](assets/hero-banner.svg)
 
-**Robots.txt & AEO Auditor** (`robots-txt-auditor`) is a zero-dependency RFC 9309 `robots.txt` parser, AI crawler policy simulator, rule-drift analyzer, and local HTTP workstation (`127.0.0.1:8086`). Both the standalone browser client (`public/`) and the Python 3.9+ HTTP daemon (`server.py`) evaluate directive precedence without external runtime dependencies.
+| Score range | Grade scale | Bots in matrix | Built-in presets |
+| :---: | :---: | :---: | :---: |
+| 10–100 | A+ / A / B / C / F | 5 | 3 |
 
 - **Zoth Studio v2 Dossier**: [https://zoth.nullai.tech/tools/robots-txt-auditor](https://zoth.nullai.tech/tools/robots-txt-auditor)
 - **Repository**: [https://github.com/1nc0gn30/robots-txt-auditor](https://github.com/1nc0gn30/robots-txt-auditor)
 - **Default Loopback Endpoint**: `http://127.0.0.1:8086`
 
----
-
-## Overview
-
-Modern web properties govern both search engine crawlers and AI answer engines (`GPTBot`, `OAI-SearchBot`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`, `Applebot-Extended`, `CCBot`, `Bytespider`). `robots-txt-auditor` parses `robots.txt` files against RFC 9309 rules and evaluates crawler access deterministically:
-
-- **RFC 9309 Directive Parser (`parse_robots_txt`)**: Groups `User-agent` blocks, evaluates `Allow`, `Disallow`, `Crawl-delay`, and `Sitemap` declarations, and detects root lockouts (`Disallow: /`), missing sitemap declarations, and excessive crawl delays.
-- **AI Crawler Matrix**: Computes effective access (`ALLOWED` vs. `BLOCKED`), inherited wildcard (`*`) fallback vs. explicit bot overrides, and active `Disallow` patterns across major search and AI bots.
-- **Curated Policy Presets (`PRESETS`)**: Built-in `open_sovereign` (full search + AI answer engine access), `selective_ai` (allow search/citation bots while blocking training scrapers), and `stealth_disallow` templates.
-- **Dual Execution Modes**: Runs 100% client-side in `public/index.html` or via the local REST API and CLI (`server.py` / `bin/robots-txt-auditor`).
-
----
-
-## Architecture
-
-```text
-robots.txt Input (File / Raw Text / Named Preset)
-       │
-       ▼
-RFC 9309 Parser (server.py :: parse_robots_txt)
-   ├── User-Agent Group Resolver (explicit bot rule vs '*' fallback)
-   ├── AI Crawler Matrix (GPTBot, ClaudeBot, PerplexityBot, Googlebot, ...)
-   ├── Sitemap & Crawl-Delay Hygiene Scorer (0–100 score, A+ to F grade)
-   └── HTTP Workstation (127.0.0.1:8086) + CLI (bin/robots-txt-auditor)
-```
-
----
-
-## Quickstart
+## 30-Second Quickstart
 
 ```bash
 git clone https://github.com/1nc0gn30/robots-txt-auditor.git
@@ -52,9 +35,38 @@ Open `http://127.0.0.1:8086` in your browser, or run via npm scripts:
 npm run serve
 ```
 
----
+Then audit a preset with no daemon required:
 
-## CLI & ZothOS v3.4.0 Integration
+```bash
+./bin/robots-txt-auditor --preset open_sovereign
+```
+
+## What It Does
+
+Modern web properties govern both search engine crawlers and AI answer engines (`GPTBot`, `OAI-SearchBot`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`, `Applebot-Extended`, `CCBot`, `Bytespider`). `robots-txt-auditor` parses `robots.txt` files against RFC 9309 rules and evaluates crawler access deterministically:
+
+- **RFC 9309 Directive Parser (`parse_robots_txt`)**: Groups `User-agent` blocks, evaluates `Allow`, `Disallow`, `Crawl-delay`, and `Sitemap` declarations, and detects root lockouts (`Disallow: /`), missing sitemap declarations, and excessive crawl delays.
+- **AI Crawler Matrix**: Computes effective access (`ALLOWED` vs. `BLOCKED`), inherited wildcard (`*`) fallback vs. explicit bot overrides, and active `Disallow` patterns across major search and AI bots (`Googlebot`, `GPTBot`, `ClaudeBot`, `PerplexityBot`, `Applebot`).
+- **Curated Policy Presets (`PRESETS`)**: Built-in `open_sovereign` (full search + AI answer engine access), `selective_ai` (allow search/citation bots while blocking training scrapers), and `stealth_disallow` templates.
+- **Dual Execution Modes**: Runs 100% client-side in `public/index.html` or via the local REST API and CLI (`server.py` / `bin/robots-txt-auditor`).
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["robots.txt input<br/>(file / raw text / named preset)"] --> B["RFC 9309 parser<br/>(server.py :: parse_robots_txt)"]
+    B --> C["User-agent group resolver<br/>(explicit bot rule vs '*' fallback)"]
+    B --> D["AI crawler matrix<br/>(GPTBot, ClaudeBot, PerplexityBot, Googlebot, Applebot)"]
+    B --> E["Hygiene scorer<br/>(0-100 score, A+ to F grade)"]
+    C --> F["HTTP workstation<br/>(127.0.0.1:8086)"]
+    D --> F
+    E --> F
+    C --> G["CLI<br/>(bin/robots-txt-auditor)"]
+    D --> G
+    E --> G
+```
+
+## CLI & API
 
 `bin/robots-txt-auditor` audits files, raw strings, or named presets directly (using the running `:8086` daemon when online or falling back to `parse_robots_txt` in-process):
 
@@ -74,9 +86,15 @@ npm run serve
 ./bin/robots-txt-auditor --serve
 ```
 
----
-
-## REST API Reference
+| CLI flag | Effect |
+| :--- | :--- |
+| `--status` | Report install state and daemon health on `http://127.0.0.1:8086` |
+| `--presets` | List `open_sovereign`, `selective_ai`, `stealth_disallow` |
+| `--preset NAME` | Audit a named preset (add `--json` for raw output) |
+| `--audit PATH` | Audit a file path, preset name, or raw `robots.txt` string |
+| `--serve` | Start the local daemon on port `8086` |
+| `--ui` | Print the local workbench URL |
+| `--json` | Emit JSON telemetry instead of the text report |
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -93,8 +111,6 @@ curl -s -X POST http://127.0.0.1:8086/api/audit \
   -d '{"content": "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml"}'
 ```
 
----
-
 ## Testing & Verification
 
 ```bash
@@ -103,7 +119,37 @@ python3 -m pytest -q
 ./bin/robots-txt-auditor --preset selective_ai --json
 ```
 
----
+Additional harnesses from `package.json`: `npm run test:ui` (`python3 scripts/verify_ui.py`) and `npm run test:guardrail` (`node test_guardrail.mjs`).
+
+<details>
+<summary>Repository tree</summary>
+
+```text
+robots-txt-auditor/
+├── assets/hero-banner.svg
+├── banner.png
+├── bin/robots-txt-auditor
+├── bin/robots-txt-auditor-tui
+├── electron/main.cjs
+├── favicon.ico / icon.png
+├── netlify.toml
+├── package.json
+├── public/
+│   ├── index.html
+│   ├── robots.txt / sitemap.xml / ai.txt / llms.txt
+│   ├── audit_share.js / sovereign_tutorial.js
+│   ├── wave.css / wave-states.css
+│   └── api/netlify-ax.json / api/netlify-ax-mcp.json
+├── scripts/verify_ui.py
+├── server.py
+├── test_guardrail.mjs
+└── tests/
+    ├── test_robots_txt_auditor.py
+    ├── test_loopback_guards.py
+    └── test_audit_share.mjs
+```
+
+</details>
 
 ## Support & License
 
